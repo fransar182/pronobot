@@ -24,7 +24,7 @@ def say(text):
     print(f'{dt.datetime.now(dt.timezone.utc):%H:%M:%S} {text}', flush=True)
 
 
-async def answer(q, api, llm, research, send=True):
+async def answer(q, api, llm, research, send=True, show=False):
     now = dt.datetime.now(dt.timezone.utc)
     left = (q['closes'] - now).total_seconds() if q['closes'] else 1e9
     if left < MARGIN:
@@ -80,7 +80,8 @@ async def answer(q, api, llm, research, send=True):
     # The first models of the list are the newest and get a little more weight.
     weights = [1.5 if m in STRONG[:2] else 1.0 for m, _, _ in good]
     payload, summary = forecast.combine(q, [f for _, f, _ in good], weights)
-    say(f'  {summary}  ({", ".join(m for m, _, _ in good)})')
+    # The log of a public repository is public, so the forecast is shown only in the test area.
+    say(f'  {summary if show else "ready"}  ({", ".join(m for m, _, _ in good)})')
     if send:
         if not await api.still_needed(q):
             say('  closed or already answered, not sent')
@@ -135,7 +136,7 @@ async def main(argv=None):
                         break
                     tries[q['id']] = tries.get(q['id'], 0) + 1
                     try:
-                        sent += await answer(q, api, llm, research, not a.dry)
+                        sent += await answer(q, api, llm, research, not a.dry, a.dry or name == 'bot-testing-area')
                     except Exception as e:  # One bad question must not stop the others.
                         errors += 1
                         say(f'  failed: {type(e).__name__}: {e}')

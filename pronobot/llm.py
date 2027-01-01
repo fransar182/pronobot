@@ -106,7 +106,8 @@ class Gemini:
                 seconds = retry_seconds(r.text)
                 if 'PerDay' in r.text or seconds > 120:
                     self.off[model] = time.time() + 3600
-                    self.log(f'{model}: daily quota used')
+                    limit = re.findall(r'"quotaValue":\s*"(\d+)"', r.text)
+                    self.log(f'  {model}: daily quota used, limit {limit or "unknown"}, {self.used.get(model, 0)} answers in this run')
                     raise NoQuota(model)
                 await asyncio.sleep(seconds or self.gap)
                 continue

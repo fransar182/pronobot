@@ -10,12 +10,13 @@ import time
 import httpx
 
 from . import forecast
-from .llm import Gemini, NoQuota
+from .llm import STRONG, Gemini, NoQuota
 from .metaculus import Metaculus
 from .research import Research
 
 SAMPLES = 5        # Different strong models per question.
 MIN_SAMPLES = 2    # With fewer, wait for quota. A question without forecast scores 0, a bad one scores less.
+ENOUGH, SOFT, HARD = 3, 240, 600  # With 3 forecasts wait up to 4 minutes for the others, at most 10.
 MARGIN = 240       # Seconds before the close when it is too late to start.
 
 
@@ -37,7 +38,7 @@ async def answer(q, api, llm, research, send=True):
     failed = [s.split('\n')[0] for s in evidence.split('### ')[1:] if 'Not available (' in s[:400]]
     say(f"  research: {evidence.count('### ')} lookups, {len(evidence)} characters" + (f', failed: {failed}' if failed else ''))
     text = forecast.prompt(q, evidence, now)
-    models = llm.strong()[:SAMPLES]
+    queue, models = llm.strong(), []
 
     async def one(model):
         for _ in range(2):
@@ -51,16 +52,33 @@ async def answer(q, api, llm, research, send=True):
                 return None
         return None
 
-    tasks = [asyncio.create_task(one(m)) for m in models]
-    done, late = await asyncio.wait(tasks, timeout=max(30, min(900, left * 0.9 - (dt.datetime.now(dt.timezone.utc) - now).total_seconds())))
-    for t in late:
+    def launch():
+        models.append(queue.pop(0))
+        return asyncio.create_task(one(models[-1]))
+
+    began = time.monotonic()
+    limit = max(30, min(HARD, left * 0.9 - (dt.datetime.now(dt.timezone.utc) - now).total_seconds()))
+    running, good = {launch() for _ in range(min(SAMPLES, len(queue)))}, []
+    while running:
+        spent = time.monotonic() - began
+        stop = min(limit, SOFT) if len(good) >= ENOUGH else limit
+        if spent >= stop:
+            break
+        done, running = await asyncio.wait(running, timeout=min(10, stop - spent), return_when=asyncio.FIRST_COMPLETED)
+        for t in done:
+            if t.exception() is None and t.result():
+                good.append(t.result())
+            elif queue:  # Another model takes the place of the one that failed.
+                running.add(launch())
+    for t in running:
         t.cancel()
-    good = [t.result() for t in tasks if t in done and not t.cancelled() and t.exception() is None and t.result()]
+    await asyncio.gather(*running, return_exceptions=True)
+    say(f'  {len(good)} forecasts in {time.monotonic() - began:.0f} s')
     if len(good) < MIN_SAMPLES:
         say(f'  only {len(good)} forecast(s), not sent')
         return False
     # The first models of the list are the newest and get a little more weight.
-    weights = [1.5 if models.index(m) < 2 else 1.0 for m, _, _ in good]
+    weights = [1.5 if m in STRONG[:2] else 1.0 for m, _, _ in good]
     payload, summary = forecast.combine(q, [f for _, f, _ in good], weights)
     say(f'  {summary}  ({", ".join(m for m, _, _ in good)})')
     if send:

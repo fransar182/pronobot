@@ -70,6 +70,7 @@ class Research:
                     searches += a['tool'] == 'search'
                     if arg and (a['tool'] != 'search' or (self.tavily_key and searches <= 1)):
                         todo.append((a['tool'], str(arg).strip()))
+            self.log(f'  round {step + 1}: {todo or "nothing to look up"}'[:600])
             if not todo:
                 break
             await self.batch(todo, seen, blocks)

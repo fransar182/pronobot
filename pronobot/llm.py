@@ -25,6 +25,16 @@ class Gemini:
         self.plain = set()
         self.last, self.locks, self.used = {}, {}, {}
         self.known = None
+        self.fails = {}
+
+    def busy(self, model, slow=False):
+        """After two failures in a row, or one very slow answer, the model rests for 10 minutes and another one takes its place."""
+        self.fails[model] = self.fails.get(model, 0) + 1
+        if slow or self.fails[model] >= 2:
+            self.fails[model] = 0
+            self.off[model] = time.time() + 600
+            return True
+        return False
 
     async def start(self):
         """Ask which models exist, because Google renames and retires them often."""
@@ -52,7 +62,7 @@ class Gemini:
     def scouts(self):
         return [m for m in SCOUTS if self.ready(m)]
 
-    async def ask(self, model, prompt, temperature=None, think=True, timeout=300):
+    async def ask(self, model, prompt, temperature=None, think=True, timeout=240):
         lock = self.locks.setdefault(model, asyncio.Lock())
         for attempt in range(4):
             if not self.ready(model):
@@ -72,14 +82,19 @@ class Gemini:
                                          timeout=timeout, json={
                                              'contents': [{'role': 'user', 'parts': [{'text': prompt}]}],
                                              'generationConfig': config})
-            except httpx.TransportError:
+            except httpx.TransportError as e:
+                self.log(f'  {model}: {type(e).__name__}')
+                if self.busy(model, slow=isinstance(e, httpx.ReadTimeout)):
+                    raise RuntimeError(f'{model}: no connection')
                 continue
             if r.status_code == 200:
+                self.fails[model] = 0
                 self.used[model] = self.used.get(model, 0) + 1
                 parts = ((r.json().get('candidates') or [{}])[0].get('content') or {}).get('parts') or []
                 text = ''.join(p.get('text', '') for p in parts if not p.get('thought'))
                 if text.strip():
                     return text
+                self.log(f'  {model}: empty answer')
                 continue
             if r.status_code == 400 and 'think' in r.text.lower() and model not in self.plain:
                 self.plain.add(model)
@@ -96,6 +111,9 @@ class Gemini:
                 self.off[model] = time.time() + 6 * 3600
                 self.log(f'{model}: not usable, {r.status_code} {r.text[:150]}')
                 raise NoQuota(model)
+            self.log(f'  {model}: {r.status_code} {" ".join(r.text.split())[:120]}')
+            if self.busy(model):
+                raise RuntimeError(f'{model}: overloaded, resting')
             await asyncio.sleep(self.gap)
         raise RuntimeError(f'{model}: no answer after several tries')
 

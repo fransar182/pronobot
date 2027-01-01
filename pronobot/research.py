@@ -265,7 +265,8 @@ Answer only with JSON: {{"actions": [{{"tool": "news", "query": "..."}}]}}'''
 
 
 def links(text):
-    found = re.findall(r'https?://[^\s<>"\'\])}]+', text)
+    # Markdown escapes some characters, and some addresses have parentheses of their own.
+    found = re.findall(r'https?://(?:\([^\s()]*\)|[^\s<>"\'\]()}])+', text.replace('\\', ''))
     return [u for u in dict.fromkeys(x.rstrip('.,;:') for x in found) if 'metaculus.com' not in u]
 
 

@@ -33,6 +33,9 @@ async def answer(q, api, llm, research, send=True, show=False):
     if len(llm.strong()) < MIN_SAMPLES:
         say('Not enough daily quota for a good forecast. It will try again in the next round.')
         return False
+    # The list of questions does not always say which ones are answered, so ask before spending quota.
+    if send and not await api.still_needed(q):
+        return None
     say(f"[{q['type']}] {q['title'][:110]}")
     evidence = await asyncio.wait_for(research.run(q, now), min(900, left * 0.5))
     failed = [s.split('\n')[0] for s in evidence.split('### ')[1:] if 'Not available (' in s[:400]]
@@ -136,7 +139,11 @@ async def main(argv=None):
                         break
                     tries[q['id']] = tries.get(q['id'], 0) + 1
                     try:
-                        sent += await answer(q, api, llm, research, not a.dry, a.dry or name == 'bot-testing-area')
+                        result = await answer(q, api, llm, research, not a.dry, a.dry or name == 'bot-testing-area')
+                        sent += bool(result)
+                        if result is None:
+                            tries[q['id']] = 99
+                            say(f"Already answered or closed: {q['title'][:80]}")
                     except Exception as e:  # One bad question must not stop the others.
                         errors += 1
                         say(f'  failed: {type(e).__name__}: {e}')

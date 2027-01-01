@@ -42,7 +42,8 @@ class Metaculus:
         while True:
             data = await self._call('GET', '/posts/', params={
                 'limit': 50, 'offset': offset, 'tournaments': [tournament], 'statuses': 'open',
-                'forecast_type': ','.join(TYPES), 'include_description': 'true', 'order_by': 'scheduled_close_time'})
+                'forecast_type': ','.join(TYPES), 'include_description': 'true', 'with_cp': 'true',
+                'order_by': 'scheduled_close_time'})
             rows = data.get('results', [])
             for post in rows:
                 q = post.get('question')

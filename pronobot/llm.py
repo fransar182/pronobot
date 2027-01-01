@@ -67,7 +67,7 @@ class Gemini:
         for attempt in range(4):
             if not self.ready(model):
                 raise NoQuota(model)
-            config = {'maxOutputTokens': 20000}
+            config = {'maxOutputTokens': 40000}
             if temperature is not None:
                 config['temperature'] = temperature
             if think and model not in self.plain:
@@ -90,7 +90,10 @@ class Gemini:
             if r.status_code == 200:
                 self.fails[model] = 0
                 self.used[model] = self.used.get(model, 0) + 1
-                parts = ((r.json().get('candidates') or [{}])[0].get('content') or {}).get('parts') or []
+                first = (r.json().get('candidates') or [{}])[0]
+                if first.get('finishReason') not in (None, 'STOP'):
+                    self.log(f"  {model}: finished with {first['finishReason']}")
+                parts = (first.get('content') or {}).get('parts') or []
                 text = ''.join(p.get('text', '') for p in parts if not p.get('thought'))
                 if text.strip():
                     return text
